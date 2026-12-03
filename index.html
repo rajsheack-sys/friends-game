@@ -1,0 +1,148 @@
+<!DOCTYPE html>
+<html lang="ta">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,user-scalable=no">
+<title>நண்பர் கேம்</title>
+<style>
+body{margin:0;font-family:sans-serif;background:#f5f5f4;color:#222;display:flex;justify-content:center}
+#app{width:100%;max-width:380px;padding:20px;box-sizing:border-box}
+h1{font-size:22px;text-align:center;margin:8px 0 4px}
+p.s{text-align:center;color:#666;font-size:13px;margin:0 0 16px}
+input,button{font-size:16px;width:100%;box-sizing:border-box;padding:12px;margin:6px 0;border-radius:8px;border:1px solid #ccc}
+button{background:#222;color:#fff;border:0}
+button.s{background:#fff;color:#222;border:1px solid #ccc}
+#tap{height:200px;font-size:30px;background:#2b6cb0;touch-action:manipulation}
+.row{display:flex;justify-content:space-between;padding:8px 0;border-bottom:1px solid #ddd}
+.big{font-size:40px;text-align:center;margin:8px 0}
+.hide{display:none}
+</style>
+</head>
+<body>
+<div id="app">
+
+<div id="home">
+  <h1>நண்பர் கேம்</h1>
+  <p class="s">4 பேர் வரை சேர்ந்து விளையாடுங்கள்</p>
+  <input id="name" placeholder="உங்கள் பெயர்" maxlength="12">
+  <button id="create">புதிய ரூம் உருவாக்கு</button>
+  <p class="s">அல்லது</p>
+  <input id="jcode" placeholder="ரூம் கோடு" maxlength="4" style="text-align:center;letter-spacing:3px">
+  <button id="join" class="s">சேர்</button>
+</div>
+
+<div id="lobby" class="hide">
+  <h1>காத்திருப்பு அறை</h1>
+  <p class="s">ரூம் கோடு: <b id="code"></b> (நண்பர்களுக்கு அனுப்புங்கள்)</p>
+  <div id="l1"></div>
+  <button id="start" class="hide">ஆட்டத்தைத் தொடங்கு</button>
+</div>
+
+<div id="play" class="hide">
+  <div class="big" id="time">15</div>
+  <button id="tap">தட்டுங்கள்!</button>
+  <div id="l2"></div>
+</div>
+
+<div id="end" class="hide">
+  <h1>முடிவுகள்</h1>
+  <div id="l3"></div>
+  <button id="again" class="hide">மீண்டும் விளையாடு</button>
+</div>
+
+</div>
+<script src="https://cdn.jsdelivr.net/npm/peerjs@1.5.4/dist/peerjs.min.js"></script>
+<script>
+const $=id=>document.getElementById(id);
+let peer,host,conns=[],isHost=false,me='',players={},score={},state='lobby',timeLeft=15;
+
+const esc=s=>String(s).replace(/[&<>"']/g,c=>'&#'+c.charCodeAt(0)+';');
+const show=s=>['home','lobby','play','end'].forEach(x=>$(x).classList.toggle('hide',x!==s));
+const getName=()=>{me=$('name').value.trim()||'ஆட்டக்காரர்'};
+
+function list(){
+  return Object.keys(players).sort((a,b)=>score[b]-score[a]).map(id=>
+    '<div class="row"><span>'+esc(players[id])+(id===peer.id?' (நீங்கள்)':'')+'</span><b>'+score[id]+'</b></div>').join('');
+}
+function render(){
+  const h=list();
+  $('l1').innerHTML=h;$('l2').innerHTML=h;$('l3').innerHTML=h;
+  $('time').textContent=timeLeft;
+  $('start').classList.toggle('hide',!isHost);
+  $('again').classList.toggle('hide',!isHost);
+}
+function broadcast(){
+  const m={t:'s',players,score,state,left:timeLeft};
+  conns.forEach(c=>c.open&&c.send(m));
+  clientMsg(m);
+}
+function clientMsg(m){
+  if(m.t==='full'){alert('ரூம் நிரம்பிவிட்டது');location.reload();return}
+  if(m.t!=='s')return;
+  players=m.players;score=m.score;state=m.state;timeLeft=m.left;
+  render();
+  show(state==='play'?'play':state==='end'?'end':'lobby');
+}
+function hostMsg(cn,d){
+  if(d.t==='hi'){
+    if(Object.keys(players).length>=8){cn.send({t:'full'});return}
+    players[cn.peer]=d.n;score[cn.peer]=0;broadcast();
+  }
+  if(d.t==='tap'&&state==='play')score[cn.peer]++;
+}
+
+$('create').onclick=()=>{
+  getName();isHost=true;
+  const c=Math.random().toString(36).slice(2,6).toUpperCase();
+  peer=new Peer('tapgame-'+c);
+  peer.on('open',()=>{
+    players[peer.id]=me;score[peer.id]=0;
+    $('code').textContent=c;show('lobby');render();
+  });
+  peer.on('connection',cn=>{
+    conns.push(cn);
+    cn.on('data',d=>hostMsg(cn,d));
+    cn.on('close',()=>{
+      delete players[cn.peer];delete score[cn.peer];
+      conns=conns.filter(x=>x!==cn);broadcast();
+    });
+  });
+  peer.on('error',e=>alert('பிழை: '+e.type));
+};
+
+$('join').onclick=()=>{
+  getName();
+  const c=$('jcode').value.trim().toUpperCase();
+  if(!c){alert('ரூம் கோடை உள்ளிடுங்கள்');return}
+  peer=new Peer();
+  peer.on('open',()=>{
+    host=peer.connect('tapgame-'+c);
+    host.on('open',()=>{host.send({t:'hi',n:me});$('code').textContent=c;show('lobby')});
+    host.on('data',clientMsg);
+    host.on('close',()=>{alert('ரூம் மூடப்பட்டது');location.reload()});
+  });
+  peer.on('error',e=>alert('இணைய முடியவில்லை: '+e.type));
+};
+
+$('start').onclick=()=>{
+  Object.keys(score).forEach(k=>score[k]=0);
+  state='play';
+  const end=Date.now()+15000;
+  const iv=setInterval(()=>{
+    timeLeft=Math.max(0,Math.ceil((end-Date.now())/1000));
+    if(timeLeft===0)state='end';
+    broadcast();
+    if(state==='end')clearInterval(iv);
+  },250);
+};
+
+$('again').onclick=()=>{state='lobby';timeLeft=15;broadcast()};
+
+$('tap').addEventListener('pointerdown',e=>{
+  e.preventDefault();
+  if(state!=='play')return;
+  if(isHost)score[peer.id]++;else host.send({t:'tap'});
+});
+</script>
+</body>
+</html>
